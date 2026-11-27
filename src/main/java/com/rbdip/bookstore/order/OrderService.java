@@ -92,18 +92,22 @@ public class OrderService {
                 : request.customerType();
     }
 
+
     private Customer findOrCreateCustomer(CreateOrderRequest request) {
+        Customer customer = new Customer(
+            request.customerFullName(),
+            request.customerAddress(),
+            request.customerPhone());
+
         return customerRepository
-                .findFirstByFullNameAndAddressAndPhone(
-                        request.customerFullName(),
-                        request.customerAddress(),
-                        request.customerPhone())
-                .orElseGet(() -> customerRepository.save(
-                        new Customer(
-                                request.customerFullName(),
-                                request.customerAddress(),
-                                request.customerPhone())));
+            .findFirstByFirstNameAndLastNameAndAddressAndPhone(
+                    customer.getFirstName(),
+                    customer.getLastName(),
+                    customer.getAddress(),
+                    customer.getPhone())
+            .orElseGet(() -> customerRepository.save(customer));
     }
+
 
     private Order saveOrder(CreateOrderRequest request) {
         Customer customer = findOrCreateCustomer(request);
