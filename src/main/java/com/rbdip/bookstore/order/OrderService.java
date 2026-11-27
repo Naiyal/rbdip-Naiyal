@@ -1,3 +1,4 @@
+
 package com.rbdip.bookstore.order;
 
 import com.rbdip.bookstore.product.Product;
@@ -8,22 +9,30 @@ import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/**
- * God-класс: валидация, расчёт цены, персистентность и "уведомление
- * клиента" смешаны в одном методе. Цель для рефакторинга по SRP в ЛР1.
- */
 @Service
 public class OrderService {
+
+    private static final String DEFAULT_CUSTOMER_TYPE = "regular";
+    private static final String NEW_ORDER_STATUS = "new";
 
     private final ProductRepository productRepository;
     private final OrderRepository orderRepository;
     private final OrderItemRepository orderItemRepository;
-    private final PricingCalculator pricingCalculator = new PricingCalculator();
+
+    private final PricingCalculator pricingCalculator =
+            new PricingCalculator();
+
+    private final OrderValidator validator =
+            new OrderValidator();
+
+    private final OrderNotificationService notificationService =
+            new OrderNotificationService();
 
     public OrderService(
             ProductRepository productRepository,
             OrderRepository orderRepository,
             OrderItemRepository orderItemRepository) {
+
         this.productRepository = productRepository;
         this.orderRepository = orderRepository;
         this.orderItemRepository = orderItemRepository;
@@ -31,51 +40,76 @@ public class OrderService {
 
     @Transactional
     public Order createOrder(CreateOrderRequest request) {
-        if (request.customerFullName() == null || request.customerFullName().isBlank()) {
-            throw new IllegalArgumentException("customerFullName is required");
-        }
-        if (request.customerAddress() == null || request.customerAddress().isBlank()) {
-            throw new IllegalArgumentException("customerAddress is required");
-        }
-        if (request.items() == null || request.items().isEmpty()) {
-            throw new IllegalArgumentException("order must contain at least one item");
-        }
+        validator.validate(request);
 
         List<Product> products = new ArrayList<>();
         List<PricingCalculator.LineItem> lineItems = new ArrayList<>();
-        for (CreateOrderRequest.Item raw : request.items()) {
-            Product product = productRepository.findById(raw.productId())
-                    .orElseThrow(() -> new IllegalArgumentException("product " + raw.productId() + " not found"));
-            int quantity = raw.quantity() == null ? 1 : raw.quantity();
-            if (quantity <= 0) {
-                throw new IllegalArgumentException("quantity must be positive");
-            }
-            products.add(product);
-            lineItems.add(new PricingCalculator.LineItem(product.getPrice(), quantity));
-        }
+
+        prepareItems(request, products, lineItems);
 
         BigDecimal total = pricingCalculator.calculateOrderTotal(
-                lineItems, request.customerType() == null ? "regular" : request.customerType(), request.couponCode());
+                lineItems,
+                getCustomerType(request),
+                request.couponCode());
 
-        Order order = new Order(
-                request.customerFullName(), request.customerAddress(), request.customerPhone(), "new");
-        order = orderRepository.save(order);
+        Order order = saveOrder(request);
 
-        for (int i = 0; i < products.size(); i++) {
-            Product product = products.get(i);
-            int quantity = lineItems.get(i).quantity();
-            orderItemRepository.save(new OrderItem(order.getId(), product.getName(), product.getPrice(), quantity));
-        }
+        saveOrderItems(order, products, lineItems);
 
-        sendConfirmationEmail(request.customerFullName(), order.getId(), total);
+        notificationService.sendConfirmationEmail(
+                request.customerFullName(), order.getId(), total);
 
         return order;
     }
 
-    private void sendConfirmationEmail(String customerName, Long orderId, BigDecimal total) {
-        // Реальный почтовый транспорт не настроен в учебном проекте - здесь
-        // просто эмулируется побочный эффект отправки письма.
-        System.out.printf(
-                "[email] Dear %s, your order #%d for %s has been placed.%n", customerName, orderId, total);
+    private void prepareItems(
+            CreateOrderRequest request,
+            List<Product> products,
+            List<PricingCalculator.LineItem> lineItems) {
+
+        for (CreateOrderRequest.Item raw : request.items()) {
+            Product product = productRepository.findById(raw.productId())
+                    .orElseThrow(() -> new IllegalArgumentException(
+                            "product " + raw.productId() + " not found"));
+
+            int quantity = validator.validateQuantity(raw.quantity());
+
+            products.add(product);
+
+            lineItems.add(new PricingCalculator.LineItem(
+                    product.getPrice(), quantity));
+        }
+    }
+
+    private String getCustomerType(CreateOrderRequest request) {
+        return request.customerType() == null
+                ? DEFAULT_CUSTOMER_TYPE
+                : request.customerType();
+    }
+
+    private Order saveOrder(CreateOrderRequest request) {
+        Order order = new Order(
+                request.customerFullName(),
+                request.customerAddress(),
+                request.customerPhone(),
+                NEW_ORDER_STATUS);
+
+        return orderRepository.save(order);
+    }
+
+    private void saveOrderItems(
+            Order order,
+            List<Product> products,
+            List<PricingCalculator.LineItem> lineItems) {
+
+        for (int i = 0; i < products.size(); i++) {
+            Product product = products.get(i);
+
+            orderItemRepository.save(new OrderItem(
+                    order.getId(),
+                    product.getName(),
+                    product.getPrice(),
+                    lineItems.get(i).quantity()));
+        }
     }
 }
