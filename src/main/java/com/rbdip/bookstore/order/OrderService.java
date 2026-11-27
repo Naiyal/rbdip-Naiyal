@@ -1,6 +1,8 @@
 
 package com.rbdip.bookstore.order;
 
+import com.rbdip.bookstore.customer.Customer;
+import com.rbdip.bookstore.customer.CustomerRepository;
 import com.rbdip.bookstore.product.Product;
 import com.rbdip.bookstore.product.ProductRepository;
 import java.math.BigDecimal;
@@ -18,6 +20,7 @@ public class OrderService {
     private final ProductRepository productRepository;
     private final OrderRepository orderRepository;
     private final OrderItemRepository orderItemRepository;
+    private final CustomerRepository customerRepository;
 
     private final PricingCalculator pricingCalculator =
             new PricingCalculator();
@@ -31,11 +34,13 @@ public class OrderService {
     public OrderService(
             ProductRepository productRepository,
             OrderRepository orderRepository,
-            OrderItemRepository orderItemRepository) {
+            OrderItemRepository orderItemRepository,
+            CustomerRepository customerRepository) {
 
         this.productRepository = productRepository;
         this.orderRepository = orderRepository;
         this.orderItemRepository = orderItemRepository;
+        this.customerRepository = customerRepository;
     }
 
     @Transactional
@@ -87,12 +92,23 @@ public class OrderService {
                 : request.customerType();
     }
 
+    private Customer findOrCreateCustomer(CreateOrderRequest request) {
+        return customerRepository
+                .findFirstByFullNameAndAddressAndPhone(
+                        request.customerFullName(),
+                        request.customerAddress(),
+                        request.customerPhone())
+                .orElseGet(() -> customerRepository.save(
+                        new Customer(
+                                request.customerFullName(),
+                                request.customerAddress(),
+                                request.customerPhone())));
+    }
+
     private Order saveOrder(CreateOrderRequest request) {
-        Order order = new Order(
-                request.customerFullName(),
-                request.customerAddress(),
-                request.customerPhone(),
-                NEW_ORDER_STATUS);
+        Customer customer = findOrCreateCustomer(request);
+
+        Order order = new Order(customer, NEW_ORDER_STATUS);
 
         return orderRepository.save(order);
     }
@@ -107,8 +123,7 @@ public class OrderService {
 
             orderItemRepository.save(new OrderItem(
                     order.getId(),
-                    product.getName(),
-                    product.getPrice(),
+                    product,
                     lineItems.get(i).quantity()));
         }
     }
